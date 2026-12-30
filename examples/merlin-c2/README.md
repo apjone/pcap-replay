@@ -2,7 +2,7 @@
 
 ![Replay of the Merlin C2 capture: the infected VM beaconing to 24.199.110.233 every 92 seconds](screenshot.png)
 
-**[Open the replay](index.html).** It's a single HTML file: download it and open it in any browser. GitHub shows HTML files as source, so view it locally or through GitHub Pages.
+**[▶ Play the replay in your browser](https://apjone.github.io/pcap-replay/merlin-c2/).** The replay is a single HTML file ([`index.html`](index.html)) that also works offline: download it and open it in any browser.
 
 ## The capture
 

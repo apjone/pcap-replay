@@ -18,9 +18,11 @@ It is one static binary for Linux, macOS and Windows. It has no runtime dependen
 
 ## Example
 
-[![Merlin C2 beaconing every 92 seconds](examples/merlin-c2/screenshot.png)](examples/merlin-c2/)
+[![Merlin C2 beaconing every 92 seconds](examples/merlin-c2/screenshot.png)](https://apjone.github.io/pcap-replay/merlin-c2/)
 
-[**Merlin C2 over HTTP/2**](examples/merlin-c2/): a one-hour capture of an infected Azure VM. The C2 is one of the smallest destinations in the capture, and pcap-replay finds it from its regular 92-second check-ins.
+[**Merlin C2 over HTTP/2**](https://apjone.github.io/pcap-replay/merlin-c2/) ([about it](examples/merlin-c2/)): a one-hour capture of an infected Azure VM. The C2 is one of the smallest destinations in the capture, and pcap-replay finds it from its regular 92-second check-ins.
+
+All examples are at **https://apjone.github.io/pcap-replay/**.
 
 ## Install
 

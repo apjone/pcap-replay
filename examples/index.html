@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>pcap-replay examples</title>
+<style>
+:root{color-scheme:dark}
+body{margin:0;background:#0B1220;color:#E2E8F0;font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans",sans-serif}
+main{max-width:960px;margin:0 auto;padding:48px 24px}
+h1{font-size:32px;margin:0 0 8px}
+p.lead{color:#94A3B8;margin:0 0 32px}
+a{color:#22D3EE}
+.card{background:#111A2E;border:1px solid #1F2A44;border-radius:12px;overflow:hidden;text-decoration:none;color:inherit;margin-bottom:24px}
+.card:hover,.card:focus-within{border-color:#22D3EE}
+.card h2 a{color:#E2E8F0;text-decoration:none}
+.card h2 a:hover{color:#22D3EE}
+.card img{display:block;width:100%;height:auto;border-bottom:1px solid #1F2A44}
+.card div{padding:16px 20px}
+.card h2{margin:0 0 4px;font-size:20px;color:#E2E8F0}
+.card p{margin:0;color:#94A3B8}
+footer{color:#64748B;font-size:14px;margin-top:40px}
+code{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:14px}
+</style>
+</head>
+<body>
+<main>
+<h1>pcap-replay examples</h1>
+<p class="lead">Animated replays of one device's traffic, generated from packet captures by <a href="https://github.com/apjone/pcap-replay">pcap-replay</a>. Each replay is a single self-contained HTML file.</p>
+
+<section class="card">
+<a href="merlin-c2/"><img src="merlin-c2/screenshot.png" alt="Replay of an infected VM beaconing to a Merlin C2 server every 92 seconds" width="1280" height="800"></a>
+<div>
+<h2><a href="merlin-c2/">Merlin C2 over HTTP/2</a></h2>
+<p>A one-hour capture of an infected Azure VM. The C2 server is one of the smallest destinations; pcap-replay finds it from its regular 92-second check-ins. <a href="https://github.com/apjone/pcap-replay/tree/main/examples/merlin-c2">About this example</a>.</p>
+</div>
+</section>
+
+<p>Also here: <a href="names.example.csv"><code>names.example.csv</code></a>, a sample file for <code>--names</code>.</p>
+
+<footer>In a replay: Space plays or pauses, ← → skip one second, click the timeline to jump, and add <code>#t=SECONDS</code> to the address to open at a moment.</footer>
+</main>
+</body>
+</html>
