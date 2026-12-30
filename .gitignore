@@ -1,0 +1,11 @@
+# build output
+/pcap-replay
+/pcap-replay.exe
+/dist/
+
+# captures and generated replays (may contain sensitive data)
+*.pcap
+*.pcapng
+*.cap
+*.mp4
+/*.html
