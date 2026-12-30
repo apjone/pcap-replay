@@ -54,11 +54,31 @@ Open the HTML file in any browser; it works offline.
 
 ### Naming hosts
 
-Names come from DNS, TLS SNI and HTTP `Host` headers in the capture. A few cloud platform addresses are built in, such as Azure's 168.63.129.16 and the 169.254.169.254 metadata service. Label anything else yourself:
+Names come from DNS, TLS SNI and HTTP `Host` headers in the capture. A few cloud platform addresses are built in: Azure's 168.63.129.16 and the 169.254.169.254 metadata service. You can label anything else with an address or a whole CIDR range.
+
+On the command line:
 
 ```sh
-pcap-replay capture.pcap --host 10.0.0.4 --name '203.0.113.5=Admin VPN' --name '198.51.100.7=Backup server'
+pcap-replay capture.pcap --host 10.0.0.4 --name '203.0.113.5=Admin VPN' --name '192.168.5.0/24=Cameras'
 ```
+
+From a file, which you can keep and reuse across captures:
+
+```sh
+pcap-replay capture.pcap --host 192.168.1.20 --names names.csv --names /etc/hosts
+```
+
+`--names` reads two formats and tells them apart automatically:
+
+- **CSV**, if the first data line contains a comma: `address,label`. An optional header row is skipped, quotes allow commas in labels, and a spreadsheet byte-order mark is ignored. See [`examples/names.example.csv`](examples/names.example.csv).
+- **Hosts-file style** otherwise: `address name [aliases…]`, as in `/etc/hosts`. The first name is used, and `#` starts a comment.
+
+How matches are chosen:
+- **Most specific wins:** a single host beats a range that contains it, and a `/24` beats a `/16`.
+- **Ties:** at equal specificity, `--name` beats `--names`, and a later file beats an earlier one.
+- **Ranges are grouped:** all hosts in a labelled range become one node, for example "Cameras: 3 hosts in 192.168.5.0/24". The range itself is hidden by `--redact-internal` (for internal ranges) and by `--mask-public` (for public ones).
+- **Labels you supply are always shown**, even with `--redact-internal`. Use `--redact` to hide them.
+- **Errors give the file and line,** for example `names.csv:7: "nope" is not an IP address or CIDR range`.
 
 ### Beaconing
 
@@ -97,7 +117,8 @@ Redaction applies to what is drawn. Never share the capture file itself: it cont
 --fps N              frames per second (default 30)
 --size WxH           MP4 frame size (default 1920x1080)
 --internal CIDR      Internal Network range, repeatable (default RFC 1918, link-local, ULA)
---name IP=LABEL      label an address, repeatable
+--name IP=LABEL      label an address or CIDR range, repeatable (beats --names)
+--names FILE         labels from a CSV or hosts-style file, repeatable
 --max-nodes N        internet destinations shown before grouping as "Other" (default 10)
 --max-internal N     internal hosts shown before grouping (default 2)
 --scan-ports N       distinct ports in 10 s that count as a port scan (default 100)

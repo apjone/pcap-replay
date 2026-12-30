@@ -14,6 +14,7 @@ import (
 	"github.com/apjone/pcap-replay/internal/analysis"
 	"github.com/apjone/pcap-replay/internal/htmlout"
 	"github.com/apjone/pcap-replay/internal/mp4out"
+	"github.com/apjone/pcap-replay/internal/names"
 	"github.com/apjone/pcap-replay/internal/scene"
 )
 
@@ -70,10 +71,12 @@ func main() {
 		showVer     = fs.Bool("version", false, "print the version and exit")
 		internal    multi
 		redact      multi
-		names       multi
+		nameFlags   multi
+		nameFiles   multi
 	)
 	fs.Var(&internal, "internal", "CIDR treated as the Internal Network (repeatable; default RFC 1918, link-local and ULA)")
-	fs.Var(&names, "name", "label an address: IP=LABEL, e.g. 203.0.113.5='Admin VPN' (repeatable)")
+	fs.Var(&nameFlags, "name", "label an address or range: IP=LABEL or CIDR=LABEL (repeatable; beats --names)")
+	fs.Var(&nameFiles, "names", "file of labels, CSV (address,label) or hosts-file style (repeatable)")
 	fs.Var(&redact, "redact", "redaction: replace text matching REGEX=TEXT anywhere on screen (repeatable; TEXT defaults to *****)")
 
 	// allow the capture path anywhere among the flags
@@ -113,15 +116,25 @@ func main() {
 		}
 		nets = append(nets, p.Masked())
 	}
-	labels := map[netip.Addr]string{}
-	for _, n := range names {
-		ip, lab, ok := strings.Cut(n, "=")
-		addr, err := netip.ParseAddr(strings.TrimSpace(ip))
-		if !ok || err != nil || strings.TrimSpace(lab) == "" {
-			die("bad --name %q (want IP=LABEL)", n)
+	var lists [][]names.Entry
+	for _, f := range nameFiles {
+		es, format, err := names.LoadFile(f)
+		if err != nil {
+			die("--names: %v", err)
 		}
-		labels[addr] = strings.TrimSpace(lab)
+		fmt.Fprintf(os.Stderr, "read %d names from %s (%s)\n", len(es), f, format)
+		lists = append(lists, es)
 	}
+	var flagEntries []names.Entry
+	for _, n := range nameFlags {
+		ip, lab, ok := strings.Cut(n, "=")
+		p, err := names.ParseAddress(ip)
+		if !ok || err != nil || strings.TrimSpace(lab) == "" {
+			die("bad --name %q (want IP=LABEL or CIDR=LABEL)", n)
+		}
+		flagEntries = append(flagEntries, names.Entry{Prefix: p, Label: strings.TrimSpace(lab), Source: "--name"})
+	}
+	labels := names.NewTable(append(lists, flagEntries)...)
 	var rules []scene.Rule
 	for _, r := range redact {
 		rule, err := scene.ParseRule(r)

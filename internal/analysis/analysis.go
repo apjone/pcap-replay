@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/apjone/pcap-replay/internal/capture"
+	"github.com/apjone/pcap-replay/internal/names"
 )
 
 // RGB is a display colour.
@@ -40,9 +41,9 @@ type Options struct {
 	ScanPorts      int
 	BurstKB        int
 	MaxBursts      int
-	Names          map[netip.Addr]string // user-supplied labels, e.g. from --name
-	BeaconMin      int                   // connections needed to call it beaconing
-	BeaconJitter   float64               // max stddev/mean of the gaps
+	Names          *names.Table // user labels from --name and --names
+	BeaconMin      int          // connections needed to call it beaconing
+	BeaconJitter   float64      // max stddev/mean of the gaps
 }
 
 // DefaultInternal lists the ranges treated as the Internal Network by default.
@@ -304,12 +305,16 @@ type class struct {
 }
 
 func (a *analyzer) classify(r raw) class {
-	if lab, ok := a.o.Names[r.rem]; ok {
+	if e, ok := a.o.Names.Lookup(r.rem); ok {
 		sub := portName(r.rport)
 		if inbound(r) {
 			sub = "inbound " + portName(r.lport)
 		}
-		k := class{key: "user:" + r.rem.String(), label: lab, sub: sub, internal: a.internal(r.rem), ip: r.rem}
+		key := "user:" + r.rem.String()
+		if !e.Prefix.IsSingleIP() {
+			key, sub = "range:"+e.Prefix.String(), "" // sub is filled in once hosts are counted
+		}
+		k := class{key: key, label: e.Label, sub: sub, internal: a.internal(r.rem), ip: r.rem}
 		if k.internal {
 			k.color, k.colorSet = Green, true
 		}
@@ -458,10 +463,11 @@ func (a *analyzer) finish() *Result {
 
 	mapping := map[string]string{}
 	final := map[string]*Group{}
-	// internal hosts
+	// internal hosts and labelled internal addresses/ranges
+	labelled := func(k string) bool { return strings.HasPrefix(k, "user:") || strings.HasPrefix(k, "range:") }
 	var ints []string
 	for k, g := range infos {
-		if g.internal && strings.HasPrefix(k, "int:") {
+		if g.internal && (strings.HasPrefix(k, "int:") || labelled(k)) {
 			ints = append(ints, k)
 		}
 	}
@@ -470,6 +476,11 @@ func (a *analyzer) finish() *Result {
 	other := 0
 	for i, k := range ints {
 		g := infos[k]
+		if i < a.o.MaxInternal && labelled(k) {
+			final[k] = &Group{Key: k, Label: g.label, Sub: g.sub, Color: Green, Internal: true, First: g.first}
+			mapping[k] = k
+			continue
+		}
 		if i < a.o.MaxInternal {
 			client := a.synFrom[g.ip] > 0
 			role, sub := "", ""
@@ -500,7 +511,7 @@ func (a *analyzer) finish() *Result {
 	for k, g := range infos {
 		if !g.internal {
 			ext = append(ext, k)
-		} else if !strings.HasPrefix(k, "int:") {
+		} else if !strings.HasPrefix(k, "int:") && !labelled(k) {
 			mapping[k] = k
 			final[k] = &Group{Key: k, Label: g.label, Sub: g.sub, Color: g.color, Internal: true, First: g.first}
 		}
@@ -537,12 +548,18 @@ func (a *analyzer) finish() *Result {
 		final[mapping[k]].Hosts += len(g.hosts)
 	}
 	for _, g := range final {
-		if strings.HasPrefix(g.Key, "in:") {
-			pl := "s"
-			if g.Hosts == 1 {
-				pl = ""
-			}
+		pl := "s"
+		if g.Hosts == 1 {
+			pl = ""
+		}
+		switch {
+		case strings.HasPrefix(g.Key, "in:"):
 			g.Sub = fmt.Sprintf("%d host%s connected in", g.Hosts, pl)
+		case strings.HasPrefix(g.Key, "range:"):
+			g.Sub = fmt.Sprintf("%d host%s", g.Hosts, pl)
+			if !(g.Internal && a.o.RedactInternal) && !(!g.Internal && a.o.MaskPublic) {
+				g.Sub += " in " + strings.TrimPrefix(g.Key, "range:")
+			}
 		}
 	}
 
