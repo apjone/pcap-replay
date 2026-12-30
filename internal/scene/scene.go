@@ -185,14 +185,15 @@ func Build(r *analysis.Result, o Options) *Scene {
 	for i, g := range r.Nodes {
 		n := Node{Label: g.Label, Sub: g.Sub, Color: g.Color, Internal: g.Internal}
 		if i < r.NumExt {
+			// even vertical spacing along an elliptical arc, so labels never stack
 			cnt := len(ext)
-			span := math.Min(144, 24*math.Max(1, float64(cnt-1)))
-			ang := -span / 2
+			span := math.Min(580, 120*float64(cnt-1))
+			dy := 0.0
 			if cnt > 1 {
-				ang += span * float64(i) / float64(cnt-1)
+				dy = -span/2 + span*float64(i)/float64(cnt-1)
 			}
-			a := ang * math.Pi / 180
-			n.X, n.Y = int(JX+870*math.Cos(a)), int(JY+300*math.Sin(a))
+			n.Y = int(JY + dy)
+			n.X = int(JX + 870*math.Sqrt(math.Max(0, 1-(dy/340)*(dy/340))))
 		} else {
 			j := i - r.NumExt
 			m := len(ints)
@@ -395,6 +396,9 @@ func Build(r *analysis.Result, o Options) *Scene {
 			flags = append(flags, "DNS failures")
 			break
 		}
+	}
+	for _, b := range r.Beacons {
+		flags = append(flags, fmt.Sprintf("beaconing to %s every ~%.0f s", b.Label, b.Interval))
 	}
 	if r.HTTPSeen {
 		flags = append(flags, "plain HTTP used")

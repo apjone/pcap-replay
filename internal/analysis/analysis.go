@@ -40,6 +40,9 @@ type Options struct {
 	ScanPorts      int
 	BurstKB        int
 	MaxBursts      int
+	Names          map[netip.Addr]string // user-supplied labels, e.g. from --name
+	BeaconMin      int                   // connections needed to call it beaconing
+	BeaconJitter   float64               // max stddev/mean of the gaps
 }
 
 // DefaultInternal lists the ranges treated as the Internal Network by default.
@@ -102,6 +105,24 @@ type Result struct {
 	HTTPSeen bool
 	DNSTo    []string // DNS resolvers on the internet the host used directly
 	Scans    int
+	Beacons  []Beacon
+}
+
+// Beacon is a run of regular outbound connections to one destination.
+type Beacon struct {
+	Label       string
+	Port        uint16
+	Count       int
+	Interval    float64 // mean gap, seconds
+	MinGap      float64
+	MaxGap      float64
+	Start, Stop float64
+}
+
+// knownIPs names well-known service addresses that have no DNS or SNI in captures.
+var knownIPs = map[string][2]string{
+	"168.63.129.16":   {"Azure WireServer", "VM agent and platform"},
+	"169.254.169.254": {"Cloud metadata service", "instance metadata"},
 }
 
 var knownDNS = map[string]string{
@@ -112,7 +133,8 @@ var knownDNS = map[string]string{
 
 var portNames = map[uint16]string{53: "DNS", 853: "DNS over TLS", 123: "NTP", 80: "HTTP", 443: "HTTPS", 22: "SSH",
 	3478: "STUN", 19302: "STUN", 5353: "mDNS", 1900: "SSDP", 67: "DHCP", 68: "DHCP", 25: "SMTP", 587: "SMTP",
-	993: "IMAPS", 1883: "MQTT", 8883: "MQTT/TLS"}
+	993: "IMAPS", 1883: "MQTT", 8883: "MQTT/TLS", 3389: "RDP", 445: "SMB", 5985: "WinRM", 5986: "WinRM",
+	23: "Telnet", 21: "FTP", 3306: "MySQL", 5432: "PostgreSQL", 6379: "Redis", 5900: "VNC", 8080: "HTTP alt", 8443: "HTTPS alt"}
 
 var (
 	tsControl = netip.MustParsePrefix("192.200.0.0/24")
@@ -127,6 +149,7 @@ type analyzer struct {
 	dnsq      map[[2]any]float64
 	dnsEv     []dnsEvent
 	synFrom   map[netip.Addr]int
+	synOut    map[dstKey][]float64
 	scan      map[scanKey]map[uint16]struct{}
 	httpTS    []float64
 	tailscale bool
@@ -137,6 +160,11 @@ type dnsEvent struct {
 	answered bool
 }
 
+type dstKey struct {
+	ip   netip.Addr
+	port uint16
+}
+
 type scanKey struct {
 	src    netip.Addr
 	bucket int64
@@ -145,7 +173,7 @@ type scanKey struct {
 // Run reads the capture and analyses traffic to and from o.Host.
 func Run(path string, o Options) (*Result, error) {
 	a := &analyzer{o: o, names: map[netip.Addr]string{}, dnsq: map[[2]any]float64{},
-		synFrom: map[netip.Addr]int{}, scan: map[scanKey]map[uint16]struct{}{}}
+		synFrom: map[netip.Addr]int{}, synOut: map[dstKey][]float64{}, scan: map[scanKey]map[uint16]struct{}{}}
 	err := capture.ReadFile(path, func(f capture.Frame) {
 		p, ok := capture.Decode(f)
 		if ok {
@@ -226,9 +254,13 @@ func (a *analyzer) add(ts float64, p capture.Packet) {
 					}
 				}
 			}
-			if p.SPort == 80 || p.DPort == 80 {
+			if _, platform := knownIPs[r.rem.String()]; (p.SPort == 80 || p.DPort == 80) && !platform {
 				a.httpTS = append(a.httpTS, ts)
 			}
+		}
+		if r.out && p.TCPFlags&0x12 == 0x02 {
+			k := dstKey{r.rem, r.rport}
+			a.synOut[k] = append(a.synOut[k], ts)
 		}
 		if !r.out && p.TCPFlags&0x12 == 0x02 { // SYN without ACK
 			a.synFrom[r.rem]++
@@ -272,6 +304,20 @@ type class struct {
 }
 
 func (a *analyzer) classify(r raw) class {
+	if lab, ok := a.o.Names[r.rem]; ok {
+		sub := portName(r.rport)
+		if inbound(r) {
+			sub = "inbound " + portName(r.lport)
+		}
+		k := class{key: "user:" + r.rem.String(), label: lab, sub: sub, internal: a.internal(r.rem), ip: r.rem}
+		if k.internal {
+			k.color, k.colorSet = Green, true
+		}
+		return k
+	}
+	if k, ok := knownIPs[r.rem.String()]; ok {
+		return class{key: "known:" + r.rem.String(), label: k[0], sub: k[1], color: Blue, colorSet: true, internal: a.internal(r.rem), ip: r.rem}
+	}
 	name := a.names[r.rem]
 	ts := ""
 	if a.tailscale {
@@ -331,6 +377,9 @@ func (a *analyzer) classify(r raw) class {
 		return c("ts-disco", "Tailscale peer probes", "discovery pings", Purple)
 	case name != "":
 		return class{key: "name:" + name, label: name, sub: portName(r.rport)}
+	case inbound(r):
+		svc := portName(r.lport)
+		return c("in:"+svc, "Inbound "+svc, "connections from the internet", Grey)
 	}
 	proto := "IP"
 	if r.proto == 6 {
@@ -339,6 +388,17 @@ func (a *analyzer) classify(r raw) class {
 		proto = "UDP"
 	}
 	return c("ip:"+r.rem.String(), a.mask(r.rem), proto+" "+portName(r.rport), Grey)
+}
+
+// inbound reports whether the remote side is the client: it talks from a high
+// port to a service port on the host.
+func inbound(r raw) bool {
+	if r.proto != 6 && r.proto != 17 {
+		return false
+	}
+	_, named := portNames[r.lport]
+	_, remoteNamed := portNames[r.rport]
+	return r.rport >= 1024 && !remoteNamed && (named || r.lport < 1024)
 }
 
 func portName(p uint16) string {
@@ -475,6 +535,15 @@ func (a *analyzer) finish() *Result {
 	}
 	for k, g := range infos {
 		final[mapping[k]].Hosts += len(g.hosts)
+	}
+	for _, g := range final {
+		if strings.HasPrefix(g.Key, "in:") {
+			pl := "s"
+			if g.Hosts == 1 {
+				pl = ""
+			}
+			g.Sub = fmt.Sprintf("%d host%s connected in", g.Hosts, pl)
+		}
 	}
 
 	// order: internet by colour family then size; internal by size, "other" last
@@ -739,10 +808,60 @@ func (a *analyzer) events(res *Result, idx map[string]int32, mapping map[string]
 		}
 		ev = append(ev, Event{Start: b.s, End: b.e, Short: short, Color: g.Color, Caption: cap, Prio: 2})
 	}
+	// beaconing: regular outbound connections to one destination
+	bkeys := make([]dstKey, 0, len(a.synOut))
+	for k := range a.synOut {
+		bkeys = append(bkeys, k)
+	}
+	sort.Slice(bkeys, func(i, j int) bool {
+		if bkeys[i].ip != bkeys[j].ip {
+			return bkeys[i].ip.Less(bkeys[j].ip)
+		}
+		return bkeys[i].port < bkeys[j].port
+	})
+	for _, k := range bkeys {
+		ts := a.synOut[k]
+		if len(ts) < a.o.BeaconMin || a.internal(k.ip) {
+			continue
+		}
+		sort.Float64s(ts)
+		// collapse SYN retransmissions (within 3 s) into one attempt
+		var at []float64
+		for _, t := range ts {
+			if len(at) == 0 || t-at[len(at)-1] > 3 {
+				at = append(at, t)
+			}
+		}
+		if len(at) < a.o.BeaconMin {
+			continue
+		}
+		var sum, mn, mx float64
+		mn = math.Inf(1)
+		gaps := make([]float64, len(at)-1)
+		for i := 1; i < len(at); i++ {
+			g := at[i] - at[i-1]
+			gaps[i-1] = g
+			sum += g
+			mn, mx = math.Min(mn, g), math.Max(mx, g)
+		}
+		mean := sum / float64(len(gaps))
+		var v float64
+		for _, g := range gaps {
+			v += (g - mean) * (g - mean)
+		}
+		sd := math.Sqrt(v / float64(len(gaps)))
+		if mean < 5 || sd/mean > a.o.BeaconJitter {
+			continue
+		}
+		b := Beacon{Label: label(k.ip), Port: k.port, Count: len(at), Interval: mean, MinGap: mn, MaxGap: mx, Start: at[0], Stop: at[len(at)-1]}
+		res.Beacons = append(res.Beacons, b)
+		ev = append(ev, Event{Start: b.Start, End: b.Stop, Short: "Beacon", Color: Red, Prio: 3,
+			Caption: fmt.Sprintf("Beaconing: %d connections to %s:%d, every %.0f s (gaps %.0f–%.0f s)", b.Count, b.Label, b.Port, mean, mn, mx)})
+	}
 	// first contacts
 	for _, g := range res.Nodes[:res.NumExt] {
 		if g.First > 0 && g.First-res.T0 > 30 {
-			ev = append(ev, Event{Start: g.First, End: g.First, Color: g.Color, Caption: "First contact: " + g.Label, Prio: 3})
+			ev = append(ev, Event{Start: g.First, End: g.First, Color: g.Color, Caption: "First contact: " + g.Label, Prio: 4})
 		}
 	}
 	// plain HTTP
@@ -751,7 +870,7 @@ func (a *analyzer) events(res *Result, idx map[string]int32, mapping map[string]
 		s, e := a.httpTS[0], a.httpTS[0]
 		flush := func() {
 			ev = append(ev, Event{Start: s, End: e, Short: "Plain HTTP", Color: Amber,
-				Caption: "Plain HTTP (port 80) in use: readable by anyone on the path", Prio: 4})
+				Caption: "Plain HTTP (port 80) in use: readable by anyone on the path", Prio: 5})
 		}
 		for _, t := range a.httpTS[1:] {
 			if t-e <= 120 {

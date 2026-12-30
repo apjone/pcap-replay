@@ -16,7 +16,7 @@ func opts() Options {
 		nets = append(nets, netip.MustParsePrefix(c))
 	}
 	return Options{Host: netip.MustParseAddr("192.168.1.20"), Label: "Dev", Internal: nets, MaxNodes: 10,
-		MaxInternal: 2, ScanPorts: 100, BurstKB: 300, MaxBursts: 6}
+		MaxInternal: 2, ScanPorts: 100, BurstKB: 300, MaxBursts: 6, BeaconMin: 6, BeaconJitter: 0.15}
 }
 
 func synth(t *testing.T) string {
@@ -114,5 +114,58 @@ func TestNoPackets(t *testing.T) {
 	o.Host = netip.MustParseAddr("10.9.9.9")
 	if _, err := Run(synth(t), o); err == nil {
 		t.Error("expected an error when the host is absent")
+	}
+}
+
+func writeCap(t *testing.T, p []testcap.Pkt) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "b.pcap")
+	if err := os.WriteFile(path, testcap.Pcap(p), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestBeaconInboundAndNames(t *testing.T) {
+	host := "192.168.1.20"
+	ts := 1798630000.0
+	var p []testcap.Pkt
+	// beacon: 10 connections, 90 s apart with +/-2 s jitter, plus one SYN retransmission
+	jit := []float64{0, 1.5, -2, 0.5, 2, -1, 1, -1.5, 0.2, 0}
+	for i, j := range jit {
+		t0 := ts + float64(i)*90 + j
+		p = append(p, testcap.Pkt{TS: t0, Src: host, Dst: "203.0.113.50", Proto: 6, SPort: uint16(50000 + i), DPort: 443, Flags: 0x02})
+		if i == 3 {
+			p = append(p, testcap.Pkt{TS: t0 + 1, Src: host, Dst: "203.0.113.50", Proto: 6, SPort: uint16(50000 + i), DPort: 443, Flags: 0x02})
+		}
+	}
+	// irregular connections: not a beacon
+	for i, d := range []float64{0, 5, 200, 210, 600, 610, 900} {
+		p = append(p, testcap.Pkt{TS: ts + d, Src: host, Dst: "198.51.100.9", Proto: 6, SPort: uint16(51000 + i), DPort: 443, Flags: 0x02})
+	}
+	// inbound RDP from three scanners, and one named RDP client
+	for i, src := range []string{"192.0.2.1", "192.0.2.2", "192.0.2.3", "198.51.100.77"} {
+		p = append(p, testcap.Pkt{TS: ts + 5 + float64(i), Src: src, Dst: host, Proto: 6, SPort: uint16(40000 + i), DPort: 3389, Flags: 0x02})
+	}
+	o := opts()
+	o.Host = netip.MustParseAddr(host)
+	o.Names = map[netip.Addr]string{netip.MustParseAddr("198.51.100.77"): "Admin desktop"}
+	r, err := Run(writeCap(t, p), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Beacons) != 1 {
+		t.Fatalf("beacons = %+v, want one", r.Beacons)
+	}
+	b := r.Beacons[0]
+	if b.Label != "203.0.113.50" || b.Port != 443 || b.Count != 10 || b.Interval < 88 || b.Interval > 92 {
+		t.Errorf("beacon = %+v", b)
+	}
+	in := find(r, "Inbound RDP")
+	if in == nil || in.Hosts != 3 || in.Sub != "3 hosts connected in" {
+		t.Errorf("inbound group = %+v", in)
+	}
+	if g := find(r, "Admin desktop"); g == nil || g.Sub != "inbound RDP" {
+		t.Errorf("named host = %+v", g)
 	}
 }

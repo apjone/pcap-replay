@@ -11,9 +11,16 @@ It is one static binary for Linux, macOS and Windows. It has no runtime dependen
 - **Internal Network vs internet.** The device sits in the middle, its local peers on the left and internet destinations on the right. Animated dots show traffic in each direction, sized by volume.
 - **Names, not just IPs.** Destinations are named from DNS answers, TLS SNI and HTTP `Host` headers found in the capture.
 - **Recognised traffic.** Tailscale (control plane, DERP relays, peer discovery, STUN), WireGuard, NTP, STUN and DNS resolvers (Google, Cloudflare, Quad9, OpenDNS).
-- **Automatic captions.** Port scans, DNS failures, large transfers, first contact with each destination, and plain HTTP.
+- **Automatic captions.** Beaconing, port scans, DNS failures, large transfers, first contact with each destination, and plain HTTP.
+- **Inbound grouping.** Unnamed internet hosts that connect *in*, such as RDP or SSH scanners, are grouped by service ("Inbound RDP") instead of crowding the picture.
 - **Timeline.** Internet and internal traffic over the whole capture, on a log scale, with event markers.
 - **Summary card.** Totals, the largest destinations, and a "Watch" line for things worth checking.
+
+## Example
+
+[![Merlin C2 beaconing every 92 seconds](examples/merlin-c2/screenshot.png)](examples/merlin-c2/)
+
+[**Merlin C2 over HTTP/2**](examples/merlin-c2/): a one-hour capture of an infected Azure VM. The C2 is one of the smallest destinations in the capture, and pcap-replay finds it from its regular 92-second check-ins.
 
 ## Install
 
@@ -44,6 +51,18 @@ Open the HTML file in any browser; it works offline.
 - **Keys:** Space plays or pauses, and ← → skip one second.
 - **Timeline:** click it to jump to that moment.
 - **Deep links:** add `#t=SECONDS` to the address to open at that point, e.g. `capture.html#t=42`.
+
+### Naming hosts
+
+Names come from DNS, TLS SNI and HTTP `Host` headers in the capture. A few cloud platform addresses are built in, such as Azure's 168.63.129.16 and the 169.254.169.254 metadata service. Label anything else yourself:
+
+```sh
+pcap-replay capture.pcap --host 10.0.0.4 --name '203.0.113.5=Admin VPN' --name '198.51.100.7=Backup server'
+```
+
+### Beaconing
+
+Regular outbound connections to the same internet destination and port are reported as beaconing. The defaults need at least 6 connections, at least 5 seconds apart on average, with a gap spread (standard deviation divided by mean) of 0.15 or less. SYN retransmissions within 3 seconds count as one attempt. Tune it with `--beacon-min` and `--beacon-jitter`.
 
 ### Redaction
 
@@ -78,11 +97,14 @@ Redaction applies to what is drawn. Never share the capture file itself: it cont
 --fps N              frames per second (default 30)
 --size WxH           MP4 frame size (default 1920x1080)
 --internal CIDR      Internal Network range, repeatable (default RFC 1918, link-local, ULA)
+--name IP=LABEL      label an address, repeatable
 --max-nodes N        internet destinations shown before grouping as "Other" (default 10)
 --max-internal N     internal hosts shown before grouping (default 2)
 --scan-ports N       distinct ports in 10 s that count as a port scan (default 100)
 --burst-kb N         KB in 10 s to one destination that counts as a burst (default 300)
 --max-bursts N       most bursts to caption (default 6)
+--beacon-min N       connections needed to report beaconing (default 6)
+--beacon-jitter F    largest gap spread, stddev/mean, for a beacon (default 0.15)
 --no-cards           skip the intro and summary cards
 --ffmpeg PATH        ffmpeg to use for --mp4
 --version            print the version
