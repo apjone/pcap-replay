@@ -1,0 +1,11 @@
+# pcap-replay names file: address or CIDR range, label
+# The most specific match wins, so a single host beats a range that contains it.
+# Use with: pcap-replay capture.pcap --host 192.168.1.20 --names names.csv
+address,label
+192.168.1.1,     Router
+192.168.1.20,    NAS
+192.168.5.0/24,  Cameras
+192.168.5.12,    Front doorbell
+10.8.0.0/16,     "VPN clients, office"
+203.0.113.0/24,  Vendor cloud
+2001:db8::/32,   Example IPv6 range

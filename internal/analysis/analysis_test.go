@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/apjone/pcap-replay/internal/names"
 	"github.com/apjone/pcap-replay/internal/testcap"
 )
 
@@ -149,7 +150,7 @@ func TestBeaconInboundAndNames(t *testing.T) {
 	}
 	o := opts()
 	o.Host = netip.MustParseAddr(host)
-	o.Names = map[netip.Addr]string{netip.MustParseAddr("198.51.100.77"): "Admin desktop"}
+	o.Names = names.NewTable([]names.Entry{{Prefix: netip.MustParsePrefix("198.51.100.77/32"), Label: "Admin desktop"}})
 	r, err := Run(writeCap(t, p), o)
 	if err != nil {
 		t.Fatal(err)
@@ -167,5 +168,49 @@ func TestBeaconInboundAndNames(t *testing.T) {
 	}
 	if g := find(r, "Admin desktop"); g == nil || g.Sub != "inbound RDP" {
 		t.Errorf("named host = %+v", g)
+	}
+}
+
+func TestRangeLabels(t *testing.T) {
+	host := "192.168.1.20"
+	ts := 1798630000.0
+	var p []testcap.Pkt
+	for i, dst := range []string{"192.168.5.10", "192.168.5.11", "192.168.5.12", "192.168.1.1", "203.0.113.7", "203.0.113.8"} {
+		p = append(p, testcap.Pkt{TS: ts + float64(i), Src: host, Dst: dst, Proto: 6, SPort: uint16(40000 + i), DPort: 443, Flags: 0x18, Payload: []byte("x")})
+	}
+	es, _, err := names.Parse("192.168.5.0/24,Cameras\n192.168.5.12,Doorbell\n203.0.113.0/24,Vendor cloud\n", "n.csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := opts()
+	o.Host = netip.MustParseAddr(host)
+	o.MaxInternal = 4
+	o.Names = names.NewTable(es)
+	r, err := Run(writeCap(t, p), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := find(r, "Cameras"); g == nil || !g.Internal || g.Hosts != 2 || g.Sub != "2 hosts in 192.168.5.0/24" {
+		t.Errorf("Cameras = %+v", g)
+	}
+	if g := find(r, "Doorbell"); g == nil || !g.Internal {
+		t.Errorf("Doorbell = %+v", g)
+	}
+	if g := find(r, "Vendor cloud"); g == nil || g.Internal || g.Hosts != 2 {
+		t.Errorf("Vendor cloud = %+v", g)
+	}
+	if find(r, "192.168.1.1") == nil {
+		t.Error("unlabelled internal host should keep its address label")
+	}
+	o.RedactInternal, o.MaskPublic = true, true
+	r, err = Run(writeCap(t, p), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := find(r, "Cameras"); g == nil || g.Sub != "2 hosts" {
+		t.Errorf("redacted Cameras = %+v", g)
+	}
+	if g := find(r, "Vendor cloud"); g == nil || g.Sub != "2 hosts" {
+		t.Errorf("masked Vendor cloud = %+v", g)
 	}
 }
