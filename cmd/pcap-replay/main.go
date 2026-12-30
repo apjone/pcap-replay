@@ -65,11 +65,15 @@ func main() {
 		maskPub     = fs.Bool("mask-public", false, "redaction: mask public IPs that have no hostname, e.g. 84.70.*.*")
 		hideHost    = fs.Bool("hide-host-ip", false, "redaction: don't show the device's IP under its label")
 		public      = fs.Bool("public", false, "redaction: all of --redact-internal --mask-public --hide-host-ip")
+		beaconMin   = fs.Int("beacon-min", 6, "regular outbound connections to one destination needed to report beaconing")
+		beaconJit   = fs.Float64("beacon-jitter", 0.15, "largest spread of beacon gaps, as standard deviation / mean")
 		showVer     = fs.Bool("version", false, "print the version and exit")
 		internal    multi
 		redact      multi
+		names       multi
 	)
 	fs.Var(&internal, "internal", "CIDR treated as the Internal Network (repeatable; default RFC 1918, link-local and ULA)")
+	fs.Var(&names, "name", "label an address: IP=LABEL, e.g. 203.0.113.5='Admin VPN' (repeatable)")
 	fs.Var(&redact, "redact", "redaction: replace text matching REGEX=TEXT anywhere on screen (repeatable; TEXT defaults to *****)")
 
 	// allow the capture path anywhere among the flags
@@ -109,6 +113,15 @@ func main() {
 		}
 		nets = append(nets, p.Masked())
 	}
+	labels := map[netip.Addr]string{}
+	for _, n := range names {
+		ip, lab, ok := strings.Cut(n, "=")
+		addr, err := netip.ParseAddr(strings.TrimSpace(ip))
+		if !ok || err != nil || strings.TrimSpace(lab) == "" {
+			die("bad --name %q (want IP=LABEL)", n)
+		}
+		labels[addr] = strings.TrimSpace(lab)
+	}
 	var rules []scene.Rule
 	for _, r := range redact {
 		rule, err := scene.ParseRule(r)
@@ -143,7 +156,7 @@ func main() {
 	start := time.Now()
 	res, err := analysis.Run(in, analysis.Options{Host: hostIP, Label: *label, Internal: nets, MaxNodes: *maxNodes,
 		MaxInternal: *maxInternal, RedactInternal: *redInt, MaskPublic: *maskPub, ScanPorts: *scanPorts,
-		BurstKB: *burstKB, MaxBursts: *maxBursts})
+		BurstKB: *burstKB, MaxBursts: *maxBursts, Names: labels, BeaconMin: *beaconMin, BeaconJitter: *beaconJit})
 	if err != nil {
 		die("%v", err)
 	}
